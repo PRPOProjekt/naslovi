@@ -1,0 +1,183 @@
+openapi: 3.1.0
+info:
+  title: Naslovi
+  version: 1.0.0
+  description: >-
+    Hišne številke in stanovanja iz Registra naslovov GURS.
+    Storitev hrani podatke v svoji bazi in ob iskanju ne kliče GURS.
+servers:
+  - url: http://localhost:8081/v1
+    description: razvoj
+tags:
+  - name: naslovi
+    description: Hiše in bloki na zemljevidu
+  - name: uvozi
+    description: Uvoz registra za eno občino
+paths:
+  /naslovi:
+    get:
+      tags: [naslovi]
+      operationId: poisciNaslove
+      summary: Naslovi v pravokotniku
+      description: Vrne naslove, urejene po id. Naslednjo stran odpre vrednost next v parametru after.
+      parameters:
+        - {name: minLat, in: query, required: true, schema: {type: number, format: double, minimum: 45, maximum: 47}, example: 46.2165}
+        - {name: minLon, in: query, required: true, schema: {type: number, format: double, minimum: 13, maximum: 17}, example: 15.3915}
+        - {name: maxLat, in: query, required: true, schema: {type: number, format: double, minimum: 45, maximum: 47}, example: 46.2195}
+        - {name: maxLon, in: query, required: true, schema: {type: number, format: double, minimum: 13, maximum: 17}, example: 15.3985}
+        - {name: limit, in: query, schema: {type: integer, format: int32, minimum: 1, maximum: 1000, default: 500}}
+        - {name: after, in: query, description: Vrednost next s prejšnje strani, schema: {type: string}}
+      responses:
+        '200':
+          description: Stran naslovov
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StranNaslovov'}
+        '422': {$ref: '#/components/responses/NeveljavenVnos'}
+  /naslovi/{id}:
+    get:
+      tags: [naslovi]
+      operationId: podrobnostiNaslova
+      summary: En naslov
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, pattern: '^[0-9]{18}$'}, example: '100400000150248288'}
+      responses:
+        '200':
+          description: Naslov
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Naslov'}
+        '404': {$ref: '#/components/responses/NiNajden'}
+        '422': {$ref: '#/components/responses/NeveljavenVnos'}
+  /uvozi:
+    get:
+      tags: [uvozi]
+      operationId: seznamUvozov
+      summary: Zadnji uvozi, najnovejši najprej
+      responses:
+        '200':
+          description: Uvozi
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Uvoz'}}
+    post:
+      tags: [uvozi]
+      operationId: zacniUvoz
+      summary: Začne uvoz ene občine v ozadju
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NovUvoz'}
+      responses:
+        '202':
+          description: Uvoz teče, stanje je na naslovu v glavi Location
+          headers:
+            Location: {schema: {type: string, format: uri-reference}}
+            Retry-After: {schema: {type: integer}, description: Čez koliko sekund vprašati znova}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Uvoz'}
+        '409': {$ref: '#/components/responses/Konflikt'}
+        '422': {$ref: '#/components/responses/NeveljavenVnos'}
+  /uvozi/{id}:
+    get:
+      tags: [uvozi]
+      operationId: stanjeUvoza
+      summary: Stanje uvoza
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Uvoz
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Uvoz'}
+        '404': {$ref: '#/components/responses/NiNajden'}
+components:
+  schemas:
+    Naslov:
+      type: object
+      required: [id, stavbaId, naselje, ulica, stevilka, dodatek, postnaStevilka, posta, lat, lon, stanovanja]
+      properties:
+        id:
+          type: string
+          pattern: '^[0-9]{18}$'
+          description: EID hišne številke. Niz, ker JavaScript tako velika števila zaokroži.
+          examples: ['100400000150248288']
+        stavbaId:
+          type: string
+          pattern: '^[0-9]{18}$'
+          description: EID stavbe. Po njem storitev prikljucki najde tehnologijo.
+          examples: ['100200000253292425']
+        naselje: {type: string, examples: [Šentjur]}
+        ulica: {type: [string, 'null'], description: V naselju brez ulic je null, examples: [Ulica Dušana Kvedra]}
+        stevilka: {type: integer, format: int32, minimum: 1, examples: [24]}
+        dodatek: {type: [string, 'null'], examples: [a]}
+        postnaStevilka: {type: string, pattern: '^[0-9]{4}$', examples: ['3230']}
+        posta: {type: string, examples: [Šentjur]}
+        lat: {type: number, format: double, examples: [46.218024]}
+        lon: {type: number, format: double, examples: [15.395395]}
+        stanovanja:
+          type: array
+          description: Uradne številke stanovanj, pri hiši brez stanovanj prazno
+          items: {type: integer, format: int32}
+          examples: [[1, 2, 3, 4]]
+    StranNaslovov:
+      type: object
+      required: [items, next]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Naslov'}}
+        next: {type: [string, 'null'], description: Null na zadnji strani}
+    NovUvoz:
+      type: object
+      required: [obcina]
+      properties:
+        obcina: {type: string, minLength: 2, maxLength: 60, description: Ime občine kot v registru, examples: [Šentjur]}
+    Uvoz:
+      type: object
+      required: [id, obcina, status, steviloHisnihStevilk, steviloStanovanj, zacetek, konec, napaka]
+      properties:
+        id: {type: string, format: uuid}
+        obcina: {type: string}
+        status: {type: string, enum: [V_TEKU, KONCANO, NAPAKA]}
+        steviloHisnihStevilk: {type: integer, format: int32}
+        steviloStanovanj: {type: integer, format: int32}
+        zacetek: {type: string, format: date-time}
+        konec: {type: [string, 'null'], format: date-time}
+        napaka: {type: [string, 'null'], description: Razlog pri statusu NAPAKA}
+    Problem:
+      type: object
+      description: Napaka po RFC 9457
+      required: [type, title, status]
+      properties:
+        type: {type: string, format: uri-reference}
+        title: {type: string}
+        status: {type: integer, format: int32}
+        detail: {type: string}
+        instance: {type: string, format: uri-reference}
+        errors:
+          type: array
+          items: {$ref: '#/components/schemas/NapakaPolja'}
+    NapakaPolja:
+      type: object
+      required: [pointer, detail]
+      properties:
+        pointer: {type: string, examples: ['#/obcina']}
+        detail: {type: string}
+  responses:
+    NiNajden:
+      description: Vir ne obstaja
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    NeveljavenVnos:
+      description: Podatki kršijo pravila
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    Konflikt:
+      description: Uvoz te občine že teče
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
